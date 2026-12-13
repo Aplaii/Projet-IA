@@ -168,7 +168,7 @@ public class PuzzleZone : MonoBehaviour
     {
         float Size() => Random.Range(minPieceSize, maxPieceSize);
 
-        switch (Random.Range(0, 5))
+        switch (Random.Range(0, 6))
         {
             case 0:
             {
@@ -190,6 +190,11 @@ public class PuzzleZone : MonoBehaviour
                 float r = Size() * 0.5f;
                 return new Piece { outline = Disc(r), inner = r };
             }
+            case 4:
+            {
+                float side = Size() * 1.2f;
+                return new Piece { outline = Triangle(side), inner = side / (2f * Mathf.Sqrt(3f)) };
+            }
             default:
             {
                 float l = Size(), d = Size() * Random.Range(0.3f, 0.6f);
@@ -208,6 +213,18 @@ public class PuzzleZone : MonoBehaviour
     {
         float x = width * 0.5f, y = length * 0.5f;
         return new List<Vector2> { new Vector2(-x, -y), new Vector2(-x, y), new Vector2(x, y), new Vector2(x, -y) };
+    }
+
+    static List<Vector2> Triangle(float side)
+    {
+        float r = side / Mathf.Sqrt(3f);
+        var p = new List<Vector2>(3);
+        for (int k = 0; k < 3; k++)
+        {
+            float a = Mathf.PI * 0.5f + k * Mathf.PI * 2f / 3f;
+            p.Add(new Vector2(Mathf.Cos(a), Mathf.Sin(a)) * r);
+        }
+        return p;
     }
 
     static List<Vector2> Disc(float radius, int segments = 40)

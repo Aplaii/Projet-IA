@@ -63,6 +63,7 @@ public class ShapeCreator : MonoBehaviour
     {
         public PrimitiveType type;
         public bool isRectangle;
+        public bool isTriangle;
     }
 
     readonly Dictionary<GameObject, ShapeInfo> shapes = new Dictionary<GameObject, ShapeInfo>();
@@ -70,6 +71,8 @@ public class ShapeCreator : MonoBehaviour
     GameObject current;
     PrimitiveType currentType;
     bool isRectangle;
+    bool isTriangle;
+    static Mesh pyramidMesh;
     bool sizeLocked;
     bool editingExisting;
 
@@ -168,6 +171,35 @@ public class ShapeCreator : MonoBehaviour
     public void StartSphere() => StartCreation(PrimitiveType.Sphere);
     public void StartCylinder() => StartCreation(PrimitiveType.Cylinder);
 
+    public void StartTriangle()
+    {
+        StartCreation(PrimitiveType.Cube);
+        isTriangle = true;
+        current.name = "Triangle";
+
+        if (pyramidMesh == null)
+        {
+            float r = 1f / Mathf.Sqrt(3f);
+            Vector3 a = new Vector3(0f, 0f, r);
+            Vector3 b = new Vector3(-0.5f, 0f, -r * 0.5f);
+            Vector3 c = new Vector3(0.5f, 0f, -r * 0.5f);
+            Vector3 top = Vector3.up;
+            var vertices = new[] { a, b, c, a, top, b, b, top, c, c, top, a };
+            var triangles = new int[vertices.Length];
+            for (int i = 0; i < triangles.Length; i++) triangles[i] = i;
+            pyramidMesh = new Mesh { name = "Triangle", vertices = vertices, triangles = triangles };
+            pyramidMesh.RecalculateNormals();
+            pyramidMesh.RecalculateBounds();
+        }
+
+        current.GetComponent<MeshFilter>().sharedMesh = pyramidMesh;
+        DestroyImmediate(current.GetComponent<Collider>());
+        var meshCol = current.AddComponent<MeshCollider>();
+        meshCol.sharedMesh = pyramidMesh;
+        meshCol.convex = true;
+        meshCol.enabled = false;
+    }
+
     void StartCreation(PrimitiveType type, bool rectangle = false)
     {
         if (current != null) CancelEdit();
@@ -187,6 +219,7 @@ public class ShapeCreator : MonoBehaviour
 
         currentType = type;
         isRectangle = rectangle;
+        isTriangle = false;
         sizeLocked = false;
         editingExisting = false;
 
@@ -299,8 +332,11 @@ public class ShapeCreator : MonoBehaviour
             return false;
 
         foreach (IUIInteractor interactor in rightController.GetComponentsInChildren<IUIInteractor>())
-            if (interactor.TryGetUIModel(out TrackedDeviceModel model) && module.IsPointerOverGameObject(model.pointerId))
-                return true;
+        {
+            if (!interactor.TryGetUIModel(out TrackedDeviceModel model)) continue;
+            GameObject hovered = module.GetCurrentGameObject(model.pointerId);
+            if (hovered && hovered.GetComponentInParent<Selectable>()) return true;
+        }
 
         return false;
     }
@@ -332,11 +368,48 @@ public class ShapeCreator : MonoBehaviour
             GameObject obj = current;
             grab.selectExited.AddListener(args => OnShapeReleased(obj));
 
-            shapes[obj] = new ShapeInfo { type = currentType, isRectangle = isRectangle };
+            shapes[obj] = new ShapeInfo { type = currentType, isRectangle = isRectangle, isTriangle = isTriangle };
         }
 
+        PushOutOfColliders(current);
         ApplyGravity(current.GetComponent<Rigidbody>());
         EndEdit();
+    }
+
+    readonly Collider[] overlapBuffer = new Collider[32];
+
+    void PushOutOfColliders(GameObject obj)
+    {
+        var col = obj.GetComponent<Collider>();
+        if (col == null) return;
+
+        int mask = 0;
+        for (int layer = 0; layer < 32; layer++)
+            if (!Physics.GetIgnoreLayerCollision(obj.layer, layer)) mask |= 1 << layer;
+        Transform player = leftController ? leftController.root : null;
+
+        for (int pass = 0; pass < 4; pass++)
+        {
+            Physics.SyncTransforms();
+            Bounds b = col.bounds;
+            int count = Physics.OverlapBoxNonAlloc(b.center, b.extents, overlapBuffer, Quaternion.identity, mask, QueryTriggerInteraction.Ignore);
+
+            bool moved = false;
+            for (int i = 0; i < count; i++)
+            {
+                Collider other = overlapBuffer[i];
+                if (other == col || (player && other.transform.IsChildOf(player))) continue;
+
+                if (Physics.ComputePenetration(col, obj.transform.position, obj.transform.rotation,
+                                               other, other.transform.position, other.transform.rotation,
+                                               out Vector3 direction, out float distance))
+                {
+                    obj.transform.position += direction * (distance + 0.002f);
+                    moved = true;
+                }
+            }
+            if (!moved) break;
+        }
     }
 
     void CancelEdit()
@@ -421,6 +494,7 @@ public class ShapeCreator : MonoBehaviour
         selected = null;
         currentType = info.type;
         isRectangle = info.isRectangle;
+        isTriangle = info.isTriangle;
         editingExisting = true;
         sizeLocked = true;
 
@@ -460,6 +534,7 @@ public class ShapeCreator : MonoBehaviour
         string size;
         switch (currentType)
         {
+            case PrimitiveType.Cube when isTriangle: size = $"hauteur {cm.y:0} cm, côté de base {cm.x:0} cm"; break;
             case PrimitiveType.Sphere: size = $"diamètre {cm.x:0} cm"; break;
             case PrimitiveType.Cube when !isRectangle: size = $"côté {cm.x:0} cm"; break;
             case PrimitiveType.Cube: size = $"{cm.x:0} × {cm.y:0} × {cm.z:0} cm (l × h × p)"; break;
@@ -499,6 +574,18 @@ public class ShapeCreator : MonoBehaviour
 
             switch (currentType)
             {
+                case PrimitiveType.Cube when isTriangle:
+                {
+                    Vector3 axis = bottomRight - topLeft;
+                    float height = Mathf.Max(axis.magnitude, minSize);
+                    Vector3 up = axis.sqrMagnitude > 0.0001f ? axis.normalized : Vector3.up;
+                    Vector3 forward = Vector3.ProjectOnPlane(Camera.main.transform.forward, up);
+                    if (forward.sqrMagnitude < 0.0001f) forward = Vector3.ProjectOnPlane(Vector3.right, up);
+                    float side = height * Mathf.Sqrt(1.5f);
+                    current.transform.SetPositionAndRotation(topLeft, Quaternion.LookRotation(forward.normalized, up));
+                    current.transform.localScale = new Vector3(side, height, side);
+                    break;
+                }
                 case PrimitiveType.Cube when isRectangle: UpdateRectangle(topLeft, bottomRight); break;
                 case PrimitiveType.Cube: UpdateCube(topLeft, bottomRight); break;
                 case PrimitiveType.Sphere: UpdateSphere(topLeft, bottomRight); break;
