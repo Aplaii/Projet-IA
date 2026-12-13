@@ -239,16 +239,24 @@ public class ShapeCreator : MonoBehaviour
         if (rotZSlider) rotZSlider.SetValueWithoutNotify(0f);
         ResetScaleSlider();
 
+        SetShapesGrabbable(false);
         if (handMenu) handMenu.SetActive(true);
-        ShowPanel(editPanel);
+        ShowPanel(sizeLocked ? editPanel : null);
         if (sizeLabel) sizeLabel.SetActive(true);
     }
 
     void EndEdit()
     {
         current = null;
+        SetShapesGrabbable(true);
         if (sizeLabel) sizeLabel.SetActive(false);
         ShowPanel(mainPanel);
+    }
+
+    void SetShapesGrabbable(bool grabbable)
+    {
+        foreach (GameObject obj in shapes.Keys)
+            if (obj && obj.TryGetComponent(out XRGrabInteractable grab)) grab.enabled = grabbable;
     }
 
     void OnColorChanged(float _)
@@ -314,8 +322,9 @@ public class ShapeCreator : MonoBehaviour
     void OnLock(InputAction.CallbackContext _)
     {
         if (current == null) return;
-        if (RightHandOverUI()) return;
+        if (sizeLocked && RightHandOverUI()) return;
         sizeLocked = !sizeLocked;
+        ShowPanel(sizeLocked ? editPanel : null);
     }
 
     void DisableLeftHandUI()
@@ -334,8 +343,7 @@ public class ShapeCreator : MonoBehaviour
         foreach (IUIInteractor interactor in rightController.GetComponentsInChildren<IUIInteractor>())
         {
             if (!interactor.TryGetUIModel(out TrackedDeviceModel model)) continue;
-            GameObject hovered = module.GetCurrentGameObject(model.pointerId);
-            if (hovered && hovered.GetComponentInParent<Selectable>()) return true;
+            if (model.currentRaycast.isValid || module.IsPointerOverGameObject(model.pointerId)) return true;
         }
 
         return false;
